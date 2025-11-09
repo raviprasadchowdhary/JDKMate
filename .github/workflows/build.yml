@@ -1,0 +1,109 @@
+name: Build Windows EXE
+
+on:
+  push:
+    branches: [ main ]
+    # Also trigger on tag pushes so releases can reuse this workflow
+    tags: [ 'v*', 'release-*' ]
+  workflow_dispatch:
+
+jobs:
+  build-windows-x64:
+    name: Build EXE (Windows x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+      - name: Install build deps
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyinstaller
+      - name: Install test deps & run tests
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pytest
+          python -m pytest -q
+      name: Build Windows EXE
+
+      on:
+        push:
+          branches: [ main ]
+        workflow_dispatch:
+
+      jobs:
+        build-windows:
+          name: Build EXE & run tests (Windows)
+          runs-on: windows-latest
+          strategy:
+            matrix:
+              python-version: [ '3.11', '3.12', '3.13' ]
+          steps:
+            - uses: actions/checkout@v4
+
+            - name: Cache pip
+              uses: actions/cache@v4
+              with:
+                path: |
+                  ~/.cache/pip
+                  %LOCALAPPDATA%\\pip\\Cache
+                key: pip-${{ runner.os }}-py-${{ matrix.python-version }}-${{ hashFiles('**/requirements*.txt') }}
+                restore-keys: |
+                  pip-${{ runner.os }}-py-${{ matrix.python-version }}-
+
+            - name: Set up Python
+              uses: actions/setup-python@v4
+              with:
+                python-version: ${{ matrix.python-version }}
+
+            - name: Install build & test deps
+              run: |
+                python -m pip install --upgrade pip
+                if (Test-Path requirements-dev.txt) { python -m pip install -r requirements-dev.txt } else { python -m pip install pytest }
+                python -m pip install pyinstaller
+
+            - name: Run tests
+              run: |
+                python -m pytest --junitxml=test-results.xml -q
+
+            - name: Upload test results
+              if: always()
+              uses: actions/upload-artifact@v4
+              with:
+                name: pytest-results-${{ matrix.python-version }}
+                path: test-results.xml
+
+            - name: Build single-file EXE
+              run: |
+                pyinstaller --onefile --name jdk-installer jdk_installer\installer.py
+
+            - name: Upload artifact
+              uses: actions/upload-artifact@v4
+              with:
+                name: jdk-installer-windows-${{ matrix.python-version }}
+                path: dist/jdk-installer.exe
+
+        build-windows-arm64:
+          name: Build EXE (Windows ARM64 - self-hosted)
+          runs-on: [self-hosted, windows, ARM64]
+          if: false # requires self-hosted ARM64 runner; enable when available
+          steps:
+            - uses: actions/checkout@v4
+            - name: Set up Python
+              uses: actions/setup-python@v4
+              with:
+                python-version: '3.11'
+            - name: Install build deps
+              run: |
+                python -m pip install --upgrade pip
+                python -m pip install pyinstaller
+            - name: Build single-file EXE
+              run: |
+                pyinstaller --onefile --name jdk-installer jdk_installer\installer.py
+            - name: Upload artifact
+              uses: actions/upload-artifact@v4
+              with:
+                name: jdk-installer-windows-arm64
+                path: dist/jdk-installer.exe
