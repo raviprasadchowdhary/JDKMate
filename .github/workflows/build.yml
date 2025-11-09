@@ -1,16 +1,186 @@
-name: Build Windows EXE
+name: Build and Release
 
 on:
   push:
     branches: [ main ]
-    # Also trigger on tag pushes so releases can reuse this workflow
+    # Also trigger on tag pushes
     tags: [ 'v*', 'release-*' ]
   workflow_dispatch:
 
+env:
+  # Signing configuration
+  SIGNING_CERT_PATH: ${{ runner.temp }}\code-signing.pfx
+  TIMESTAMP_SERVER: http://timestamp.digicert.com
+  WINDOWS_SDK_PATH: 'C:\Program Files (x86)\Windows Kits\10\bin\x64\signtool.exe'
+
 jobs:
-  build-windows-x64:
-    name: Build EXE (Windows x64)
+  build-windows:
+    name: Build EXE & run tests (Windows)
     runs-on: windows-latest
+    strategy:
+      matrix:
+        python-version: [ '3.11', '3.12', '3.13' ]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache pip
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            %LOCALAPPDATA%\pip\Cache
+          key: pip-${{ runner.os }}-py-${{ matrix.python-version }}-${{ hashFiles('**/requirements*.txt') }}
+          restore-keys: |
+            pip-${{ runner.os }}-py-${{ matrix.python-version }}-
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install build & test deps
+        run: |
+          python -m pip install --upgrade pip
+          if (Test-Path requirements-dev.txt) { python -m pip install -r requirements-dev.txt } else { python -m pip install pytest }
+          python -m pip install pyinstaller
+
+      - name: Run tests
+        run: |
+          python -m pytest --junitxml=test-results.xml -q
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-results-${{ matrix.python-version }}
+          path: test-results.xml
+
+      - name: Build single-file EXE
+        run: |
+          pyinstaller --onefile --name jdk-installer jdk_installer\installer.py
+
+      # Decode and import signing certificate if secrets are available
+      - name: Prepare code signing
+        if: env.SIGNING_CERT_BASE64 != ''
+        shell: pwsh
+        run: |
+          Write-Host "Decoding signing certificate..."
+          $certBytes = [Convert]::FromBase64String($env:SIGNING_CERT_BASE64)
+          [IO.File]::WriteAllBytes($env:SIGNING_CERT_PATH, $certBytes)
+          
+          Write-Host "Certificate decoded to: $env:SIGNING_CERT_PATH"
+          Write-Host "Will use timestamp server: $env:TIMESTAMP_SERVER"
+        env:
+          SIGNING_CERT_BASE64: ${{ secrets.SIGNING_CERT_BASE64 }}
+
+      # Sign the EXE if certificate is available
+      - name: Sign EXE
+        if: env.SIGNING_CERT_BASE64 != ''
+        shell: pwsh
+        run: |
+          Write-Host "Signing EXE with certificate..."
+          
+          & "$env:WINDOWS_SDK_PATH" sign `
+            /f "$env:SIGNING_CERT_PATH" `
+            /p "$env:SIGNING_CERT_PASSWORD" `
+            /tr "$env:TIMESTAMP_SERVER" `
+            /td sha256 `
+            /fd sha256 `
+            /v `
+            "dist\jdk-installer.exe"
+            
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "Signing failed with exit code $LASTEXITCODE"
+            exit $LASTEXITCODE
+          }
+          
+          Write-Host "Verifying signature..."
+          & "$env:WINDOWS_SDK_PATH" verify /pa /v "dist\jdk-installer.exe"
+        env:
+          SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+
+      - name: Clean up certificate
+        if: env.SIGNING_CERT_BASE64 != ''
+        shell: pwsh
+        run: |
+          if (Test-Path $env:SIGNING_CERT_PATH) {
+            Remove-Item -Path $env:SIGNING_CERT_PATH -Force
+            Write-Host "Certificate cleaned up"
+          }
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jdk-installer-windows-${{ matrix.python-version }}
+          path: dist/jdk-installer.exe
+
+  # Create a release with artifacts when a tag is pushed
+  create-release:
+    name: Create GitHub Release
+    needs: [build-windows]  # Wait for Windows builds to complete
+    runs-on: ubuntu-latest
+    # Only run this job when a tag is pushed
+    if: startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: write  # Needed to create releases
+    steps:
+      - name: Get version from tag
+        id: get_version
+        run: echo "VERSION=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+
+      - name: Create Release
+        id: create_release
+        uses: actions/create-release@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ github.ref }}
+          release_name: Release ${{ steps.get_version.outputs.VERSION }}
+          draft: false
+          prerelease: false
+          body: |
+            JDK Installer release ${{ steps.get_version.outputs.VERSION }}
+            
+            This release includes:
+            - Windows x64 EXE built with Python 3.11 (recommended)
+            - Windows x64 EXEs built with Python 3.12 and 3.13
+            - PowerShell bootstrap script (install.ps1)
+            
+            All EXEs are code-signed when certificate is available.
+            For installation instructions and options, see the README.
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: jdk-installer-windows-*
+          merge-multiple: true
+
+      - name: Rename artifacts with version
+        run: |
+          cd dist
+          VERSION=${{ steps.get_version.outputs.VERSION }}
+          for py in 3.11 3.12 3.13; do
+            if [ -f "jdk-installer-windows-${py}" ]; then
+              mv "jdk-installer-windows-${py}" "jdk-installer-${VERSION}-windows-x64-py${py}.exe"
+            fi
+          done
+
+      - name: Upload Release Assets
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=${{ steps.get_version.outputs.VERSION }}
+          cd dist
+          for asset in *.exe; do
+            echo "Uploading $asset to release..."
+            gh release upload "$VERSION" "$asset" --clobber
+          done
+
+  build-windows-arm64:
+    name: Build EXE (Windows ARM64 - self-hosted)
+    runs-on: [self-hosted, windows, ARM64]
+    if: false # requires self-hosted ARM64 runner; enable when available
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python
@@ -21,89 +191,11 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install pyinstaller
-      - name: Install test deps & run tests
+      - name: Build single-file EXE
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install pytest
-          python -m pytest -q
-      name: Build Windows EXE
-
-      on:
-        push:
-          branches: [ main ]
-        workflow_dispatch:
-
-      jobs:
-        build-windows:
-          name: Build EXE & run tests (Windows)
-          runs-on: windows-latest
-          strategy:
-            matrix:
-              python-version: [ '3.11', '3.12', '3.13' ]
-          steps:
-            - uses: actions/checkout@v4
-
-            - name: Cache pip
-              uses: actions/cache@v4
-              with:
-                path: |
-                  ~/.cache/pip
-                  %LOCALAPPDATA%\\pip\\Cache
-                key: pip-${{ runner.os }}-py-${{ matrix.python-version }}-${{ hashFiles('**/requirements*.txt') }}
-                restore-keys: |
-                  pip-${{ runner.os }}-py-${{ matrix.python-version }}-
-
-            - name: Set up Python
-              uses: actions/setup-python@v4
-              with:
-                python-version: ${{ matrix.python-version }}
-
-            - name: Install build & test deps
-              run: |
-                python -m pip install --upgrade pip
-                if (Test-Path requirements-dev.txt) { python -m pip install -r requirements-dev.txt } else { python -m pip install pytest }
-                python -m pip install pyinstaller
-
-            - name: Run tests
-              run: |
-                python -m pytest --junitxml=test-results.xml -q
-
-            - name: Upload test results
-              if: always()
-              uses: actions/upload-artifact@v4
-              with:
-                name: pytest-results-${{ matrix.python-version }}
-                path: test-results.xml
-
-            - name: Build single-file EXE
-              run: |
-                pyinstaller --onefile --name jdk-installer jdk_installer\installer.py
-
-            - name: Upload artifact
-              uses: actions/upload-artifact@v4
-              with:
-                name: jdk-installer-windows-${{ matrix.python-version }}
-                path: dist/jdk-installer.exe
-
-        build-windows-arm64:
-          name: Build EXE (Windows ARM64 - self-hosted)
-          runs-on: [self-hosted, windows, ARM64]
-          if: false # requires self-hosted ARM64 runner; enable when available
-          steps:
-            - uses: actions/checkout@v4
-            - name: Set up Python
-              uses: actions/setup-python@v4
-              with:
-                python-version: '3.11'
-            - name: Install build deps
-              run: |
-                python -m pip install --upgrade pip
-                python -m pip install pyinstaller
-            - name: Build single-file EXE
-              run: |
-                pyinstaller --onefile --name jdk-installer jdk_installer\installer.py
-            - name: Upload artifact
-              uses: actions/upload-artifact@v4
-              with:
-                name: jdk-installer-windows-arm64
-                path: dist/jdk-installer.exe
+          pyinstaller --onefile --name jdk-installer jdk_installer\installer.py
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jdk-installer-windows-arm64
+          path: dist/jdk-installer.exe

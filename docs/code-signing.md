@@ -39,36 +39,42 @@ Code signing provides several benefits:
 
 ## CI/CD signing
 
-1. Store certificate:
-   ```yaml
-   # GitHub Secrets
-   SIGNING_CERT_BASE64: your-base64-encoded-pfx
-   SIGNING_CERT_PASSWORD: your-pfx-password
+The project's GitHub Actions workflow is set up to automatically sign builds when the required secrets are available.
+
+### Setup Required Secrets
+
+Add these secrets in your GitHub repository settings (Settings -> Secrets and variables -> Actions):
+
+1. `SIGNING_CERT_BASE64`: Your code signing certificate converted to base64
+   ```powershell
+   # Convert PFX to base64
+   [Convert]::ToBase64String([IO.File]::ReadAllBytes("path\to\your\certificate.pfx"))
    ```
 
-2. Add to workflow:
-   ```yaml
-   - name: Decode certificate
-     run: |
-       $certBytes = [Convert]::FromBase64String($env:SIGNING_CERT_BASE64)
-       $certPath = "certificate.pfx"
-       [IO.File]::WriteAllBytes($certPath, $certBytes)
-     env:
-       SIGNING_CERT_BASE64: ${{ secrets.SIGNING_CERT_BASE64 }}
+2. `SIGNING_CERT_PASSWORD`: The password for your code signing certificate
 
-   - name: Sign EXE
-     run: |
-       & "C:\Program Files (x86)\Windows Kits\10\bin\x64\signtool.exe" sign `
-         /f certificate.pfx `
-         /p $env:SIGNING_CERT_PASSWORD `
-         /tr http://timestamp.digicert.com `
-         /td SHA256 `
-         /fd SHA256 `
-         /v `
-         dist\jdk-installer.exe
-     env:
-       SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
-   ```
+### How Signing Works in CI
+
+1. The workflow detects if signing secrets are available
+2. Certificate is securely decoded during build
+3. EXE is signed using the Windows SDK SignTool
+4. Signature is verified
+5. Certificate is securely cleaned up
+
+Configuration details in `.github/workflows/build.yml`:
+```yaml
+env:
+  SIGNING_CERT_PATH: ${{ runner.temp }}\code-signing.pfx
+  TIMESTAMP_SERVER: http://timestamp.digicert.com
+  WINDOWS_SDK_PATH: 'C:\Program Files (x86)\Windows Kits\10\bin\x64\signtool.exe'
+```
+
+The workflow will:
+1. Build EXE for multiple Python versions
+2. Sign each EXE if certificate is available
+3. Create GitHub release for tags
+4. Upload signed artifacts to release
+5. Clean up securely
 
 ## Verification
 
