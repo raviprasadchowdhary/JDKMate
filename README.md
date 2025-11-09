@@ -100,12 +100,48 @@ Notes on packaging and distribution
 - Building a portable EXE for ARM64 requires an ARM64 build machine or runner. GitHub Actions can build artifacts for both architectures if configured with the appropriate runners.
 - When distributing an EXE, include or document the `install.ps1` fallback for environments that prefer PowerShell scripts.
 
-Build automation
+Build automation & code signing
 ----------------
-This repository includes a GitHub Actions workflow that builds a Windows x64 EXE using PyInstaller and uploads it as an artifact when pushed to `main`.
+This repository includes a GitHub Actions workflow that builds a Windows x64 EXE using PyInstaller, signs it (when certificates are available), and:
+- Uploads build artifacts for each Python version
+- Creates GitHub releases for tagged commits
+- Signs all release artifacts when code signing is configured
 
-- Workflow: `.github/workflows/build.yml` builds `dist/jdk-installer.exe` on a Windows runner (x64).
-- Local helper: `build.ps1` builds the EXE on a developer machine with PyInstaller installed.
+### Build workflow
+
+The workflow (`.github/workflows/build.yml`):
+1. Builds for Python 3.11, 3.12, and 3.13
+2. Signs EXEs if signing certificate is available
+3. Creates GitHub release for tags (e.g., `v1.0.0`)
+4. Uploads signed artifacts to the release
+
+### Code signing
+
+To enable code signing in CI:
+
+1. Add these secrets in GitHub (Settings -> Secrets and variables -> Actions):
+   - `SIGNING_CERT_BASE64`: Base64-encoded code signing certificate
+     ```powershell
+     # Convert PFX to base64
+     [Convert]::ToBase64String([IO.File]::ReadAllBytes("path\to\your\certificate.pfx"))
+     ```
+   - `SIGNING_CERT_PASSWORD`: Certificate password
+
+2. Push a tag to create a signed release:
+   ```powershell
+   git tag v1.0.0
+   git push origin v1.0.0
+   ```
+
+See [Code signing guide](docs/code-signing.md) for details on:
+- Local signing process
+- Certificate requirements
+- Signature verification
+- Best practices
+
+### Local builds
+
+Use `build.ps1` to build the EXE locally with PyInstaller.
 
 ARM64 builds
 ------------
