@@ -1,0 +1,43 @@
+name: Security Report
+description: Report a security vulnerability
+title: "[Security]: "
+labels: ["security"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ⚠️ **IMPORTANT**: If this is a security vulnerability, please DO NOT file a public issue.
+        Instead, email security@your-domain.com or use GitHub's private vulnerability reporting.
+  - type: dropdown
+    id: public
+    attributes:
+      label: Issue Type
+      description: Is this a general security concern or a vulnerability?
+      options:
+        - General security concern or question (safe for public discussion)
+        - Vulnerability (please report privately)
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: For general security concerns only. DO NOT include vulnerability details.
+      placeholder: "Describe your security concern..."
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional Context
+      description: Environment details, configuration, etc.
+  - type: checkboxes
+    id: terms
+    attributes:
+      label: Security Policy
+      description: Please confirm you've read our security policy
+      options:
+        - label: I confirm this is not a vulnerability report (those should be private)
+          required: true
+        - label: I have read the security policy in SECURITY.md
+          required: true

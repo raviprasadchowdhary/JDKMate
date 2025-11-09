@@ -1,0 +1,84 @@
+name: Bug Report
+description: File a bug report
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to fill out this bug report!
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: What version of JDK Installer are you running?
+      placeholder: "v0.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: os-version
+    attributes:
+      label: Windows Version
+      description: What version of Windows are you using?
+      options:
+        - Windows 11
+        - Windows 10
+        - Other (specify in environment)
+    validations:
+      required: true
+  - type: dropdown
+    id: architecture
+    attributes:
+      label: CPU Architecture
+      description: What CPU architecture are you using?
+      options:
+        - x64
+        - ARM64
+        - Other (specify in environment)
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Also tell us what you expected to happen
+      placeholder: "Describe the issue..."
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: How do you trigger this bug?
+      placeholder: |
+        1. Run installer with '...'
+        2. Choose option '....'
+        3. See error
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log output
+      description: |
+        Please copy and paste any relevant log output. Find logs at:
+        - %LOCALAPPDATA%\jdk-installer\install.log
+        - Or custom location if --log-file was used
+      render: shell
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment details
+      description: |
+        Additional environment information:
+        - Python version (if not using EXE)
+        - Other JDKs installed
+        - Any special system configuration
+  - type: checkboxes
+    id: terms
+    attributes:
+      label: Code of Conduct
+      description: By submitting this issue, you agree to follow our contributing guidelines
+      options:
+        - label: I agree to follow the project's Code of Conduct
+          required: true
